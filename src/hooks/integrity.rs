@@ -332,13 +332,29 @@ fn runtime_check_in(hook_path: Result<PathBuf>) -> Result<()> {
         return Ok(());
     };
 
-    // If the legacy script doesn't exist, skip integrity check entirely.
-    // In the new binary command model, there is no script file to verify.
-    if !hook_path.exists() {
+    let hash_file = hash_path(&hook_path);
+    // If neither the legacy script nor the hash file exists, skip integrity check
+    // entirely.
+    if !hook_path.exists() && !hash_file.exists() {
         return Ok(());
     }
 
-    match verify_hook_at(&hook_path)? {
+    let status = match verify_hook_at(&hook_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("rtk: hook integrity check FAILED");
+            eprintln!("  Error: {}", e);
+            eprintln!();
+            eprintln!("  The hash file or hook at {} is damaged or unreadable.",
+                hash_path(&hook_path).display());
+            eprintln!();
+            eprintln!("  To restore:  rtk init -g --auto-patch");
+            eprintln!("  To inspect:  rtk verify");
+            std::process::exit(1);
+        }
+    };
+
+    match status {
         IntegrityStatus::Verified | IntegrityStatus::NotInstalled => {
             // All good, proceed
         }
@@ -357,7 +373,7 @@ fn runtime_check_in(hook_path: Result<PathBuf>) -> Result<()> {
                 actual.get(..16).unwrap_or(&actual)
             );
             eprintln!();
-            eprintln!("  The hook at ~/.claude/hooks/rtk-rewrite.sh has been modified.");
+            eprintln!("  The hook at {} has been modified.", hook_path.display());
             eprintln!("  This may indicate tampering. RTK will not execute.");
             eprintln!();
             eprintln!("  To restore:  rtk init -g --auto-patch");
@@ -366,7 +382,7 @@ fn runtime_check_in(hook_path: Result<PathBuf>) -> Result<()> {
         }
         IntegrityStatus::OrphanedHash => {
             eprintln!("rtk: warning: hash file exists but hook is missing");
-            eprintln!("  Run `rtk init -g` to reinstall.");
+            eprintln!("  To restore:  rtk init -g --auto-patch");
             // Don't block — hook is gone, nothing to exploit
         }
     }
